@@ -924,13 +924,16 @@ function PaymentForm({ customer, max, onSaved }) {
   });
   const [markets, setMarkets] = useState(loadMarketSuggestions);
   const [saving, setSaving] = useState(false);
+  const [duplicateWarning, setDuplicateWarning] = useState(false);
+  const submitting = useRef(false);
   const amountWords = numberToPashto(form.amount);
   const isHawala = form.method === "hawala";
 
   const submit = async (event) => {
     event.preventDefault();
+    if (submitting.current) return;
     const amount = Number(form.amount || 0);
-    if (amount <= 0 || amount > max) {
+    if (!Number.isFinite(amount) || amount <= 0) {
       toast.error("د وصولي مبلغ سم ولیکئ.");
       return;
     }
@@ -939,6 +942,7 @@ function PaymentForm({ customer, max, onSaved }) {
       return;
     }
 
+    submitting.current = true;
     setSaving(true);
     try {
       const paymentDate = today;
@@ -962,11 +966,29 @@ function PaymentForm({ customer, max, onSaved }) {
       toast.success("وصولي ثبت شوه.");
       onSaved(result);
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      const message = getErrorMessage(error);
+      if (String(message).includes("AZI_DUPLICATE_PAYMENT:")) {
+        setDuplicateWarning(true);
+      } else {
+        toast.error(message);
+      }
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
+
+  if (duplicateWarning) {
+    return (
+      <div dir="rtl" role="alert" className="space-y-4 rounded-2xl border border-red-200 bg-red-50 p-5 text-red-900">
+        <FiAlertTriangle className="mx-auto size-11 text-red-600" aria-hidden="true" />
+        <h3 className="text-center text-lg font-black">تکراري وصولي</h3>
+        <p className="text-center text-sm font-bold leading-7">دا وصولي مخکې ثبت شوې ده. د همدې مشتری لپاره په همدې نېټه په همدې مبلغ بله وصولي نه ثبتېږي.</p>
+        <p className="text-center text-sm font-bold">ستاسو په حساب کې هېڅ بدلون نه دی راغلی.</p>
+        <Button type="button" className="w-full" onClick={() => setDuplicateWarning(false)} autoFocus>سمه ده</Button>
+      </div>
+    );
+  }
 
   return (
     <form dir="rtl" onSubmit={submit} className="space-y-4">
@@ -978,7 +1000,7 @@ function PaymentForm({ customer, max, onSaved }) {
 
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="مقدار">
-          <input type="number" min="1" max={max} className="field" placeholder="مثلاً 20000" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} />
+          <input type="number" min="1" className="field" placeholder="مثلاً 20000" value={form.amount} onChange={(event) => setForm({ ...form, amount: event.target.value })} />
         </Field>
         <Field label="مقدار په پښتو">
           <input className="field bg-blue-50 font-black text-blue-700" value={amountWords} readOnly placeholder="اتومات لیکل کېږي" />
@@ -1026,6 +1048,26 @@ function PaymentForm({ customer, max, onSaved }) {
   );
 }
 
+function duplicateBillMessage(error) {
+  const message = String(getErrorMessage(error));
+  const marker = "AZI_DUPLICATE_BILL:";
+  if (message.includes(marker)) return message.slice(message.indexOf(marker) + marker.length).trim();
+  if (message.includes("azi_transferred_bill_new_key_idx")) return "دا بل نمبر مخکې ثبت شوی دی. د نقل بل ریکارډ وګورئ.";
+  return "";
+}
+
+function DuplicateBillWarning({ message, onDismiss }) {
+  return (
+    <div dir="rtl" role="alert" className="space-y-4 rounded-2xl border border-red-200 bg-red-50 p-5 text-red-900">
+      <FiAlertTriangle className="mx-auto size-11 text-red-600" aria-hidden="true" />
+      <h3 className="text-center text-lg font-black">تکراري نقل بل!</h3>
+      <p className="break-words text-center text-base font-bold leading-7">{message}</p>
+      <p className="text-center text-sm font-bold">بل ثبت نه شو او د مشتری په حساب کې بدلون نه دی راغلی.</p>
+      <Button type="button" className="w-full" onClick={onDismiss} autoFocus>سمه ده</Button>
+    </div>
+  );
+}
+
 function BalanceForm({ customer, onSaved }) {
   const today = new Date().toISOString().slice(0, 10);
   const [type, setType] = useState("");
@@ -1039,6 +1081,8 @@ function BalanceForm({ customer, onSaved }) {
     date_shamsi: formatShamsi(today),
   });
   const [saving, setSaving] = useState(false);
+  const [duplicateBill, setDuplicateBill] = useState("");
+  const submitting = useRef(false);
   const amountWords = numberToPashto(form.amount);
 
   const readBillImage = (file) => {
@@ -1054,6 +1098,7 @@ function BalanceForm({ customer, onSaved }) {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (submitting.current) return;
     const amount = Number(form.amount || 0);
     if (!type) {
       toast.error("نقل بل یا درک مال انتخاب کړئ.");
@@ -1068,6 +1113,7 @@ function BalanceForm({ customer, onSaved }) {
       return;
     }
 
+    submitting.current = true;
     setSaving(true);
     try {
       const result = await debtorService.balance(customer.id, {
@@ -1084,11 +1130,16 @@ function BalanceForm({ customer, onSaved }) {
       toast.success("باقیات ثبت شول.");
       onSaved(result);
     } catch (error) {
-      toast.error(getErrorMessage(error));
+      const duplicate = duplicateBillMessage(error);
+      if (duplicate) setDuplicateBill(duplicate);
+      else toast.error(getErrorMessage(error));
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
+
+  if (duplicateBill) return <DuplicateBillWarning message={duplicateBill} onDismiss={() => setDuplicateBill("")} />;
 
   return (
     <form dir="rtl" onSubmit={submit} className="space-y-4">
@@ -1195,7 +1246,10 @@ function PaymentEditForm({ customer, payment, onSaved }) {
 function BalanceEditForm({ customer, record, onSaved }) {
   const [form, setForm] = useState({ amount: String(record.amount ?? record.total_amount ?? ""), date: record.record_date || record.date || new Date().toISOString().slice(0,10), date_shamsi: record.date_shamsi || formatShamsi(record.record_date || record.date || new Date()), bill_number: record.bill_number || "", note: record.note || "", type: record.type || "bill_transfer" });
   const [saving,setSaving]=useState(false);
-  const submit=async(event)=>{event.preventDefault(); const amount=Number(form.amount||0); if(amount<=0)return toast.error("مقدار سم ولیکئ."); setSaving(true); try{await debtorService.updateBalance(customer.id,record.id,{...form,amount,amount_words:numberToPashto(amount),date_shamsi:form.date_shamsi}); toast.success("باقیات اصلاح شول او حساب تازه شو."); await onSaved();}catch(error){toast.error(getErrorMessage(error));}finally{setSaving(false);}};
+  const [duplicateBill, setDuplicateBill] = useState("");
+  const submitting = useRef(false);
+  const submit=async(event)=>{event.preventDefault(); if(submitting.current)return; const amount=Number(form.amount||0); if(amount<=0)return toast.error("مقدار سم ولیکئ."); submitting.current=true; setSaving(true); try{await debtorService.updateBalance(customer.id,record.id,{...form,amount,amount_words:numberToPashto(amount),date_shamsi:form.date_shamsi}); toast.success("باقیات اصلاح شول او حساب تازه شو."); await onSaved();}catch(error){const duplicate=duplicateBillMessage(error); if(duplicate)setDuplicateBill(duplicate); else toast.error(getErrorMessage(error));}finally{submitting.current=false;setSaving(false);}};
+  if (duplicateBill) return <DuplicateBillWarning message={duplicateBill} onDismiss={() => setDuplicateBill("")} />;
   return <form dir="rtl" onSubmit={submit} className="space-y-3"><div className="grid gap-3 sm:grid-cols-2"><Field label="مقدار"><input type="number" min="1" className="field" value={form.amount} onChange={e=>setForm({...form,amount:e.target.value})}/></Field><Field label="هجري شمسي تاریخ"><input type="text" inputMode="numeric" className="field" dir="ltr" placeholder="1405/06/30" value={form.date_shamsi} onChange={e=>setForm({...form,date_shamsi:normalizeShamsiInput(e.target.value)})}/></Field></div>{form.type==="bill_transfer"?<Field label="بل نمبر"><input className="field" value={form.bill_number} onChange={e=>setForm({...form,bill_number:e.target.value})}/></Field>:<Field label="نوټ"><textarea className="textarea-field" value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/></Field>}<Button type="submit" className="w-full" disabled={saving}><FiEdit2 /> {saving?"خوندي کېږي...":"اصلاح خوندي کړه"}</Button></form>;
 }
 
